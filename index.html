@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kerbside Daily Hunt</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: brisk, playful, road-trip energy
+   IDEA: a road sign / kerb marking — the hunt is a street sign you chase
+   PICTURE: the live world map is the picture; overlays are sign plates
+   COLOUR: asphalt #1c2126, kerb yellow #ffc928, sign white, found green #2fbf71, rival blue #4da3ff
+   TYPE: Overpass 900 for headings, 400/600 body */
+:root{--asph:#1c2126;--asph2:#2a3138;--kerb:#ffc928;--white:#fff;--ok:#2fbf71;--bad:#ef5b4c;--mut:#9aa6b1;--opp:#4da3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--asph);color:var(--white);font:16px/1.5 Overpass,system-ui,sans-serif}
+button,input,textarea{font:inherit}
+button{cursor:pointer;border:0;min-height:40px;border-radius:10px}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--kerb);outline-offset:2px}
+#map{position:absolute;inset:0;background:#aad3df}
+.plate{background:var(--asph);color:var(--white);border-radius:12px;box-shadow:0 4px 18px #0006;border:2px solid #ffffff22}
+.hud{position:absolute;z-index:500;display:flex;gap:8px;align-items:center}
+#tl{top:12px;left:12px;flex-direction:column;align-items:flex-start;gap:6px}
+#timer{font-weight:900;font-size:26px;padding:4px 14px;font-variant-numeric:tabular-nums}
+#timer.low{background:var(--bad)}
+#opp{display:none;padding:4px 12px;font-size:14px;font-weight:700;gap:8px;align-items:center;border-color:var(--opp)}
+#opp.on{display:flex}
+#opp .dots i.f{background:var(--opp)}
+#tgt{top:12px;left:50%;transform:translateX(-50%);flex-direction:column;gap:4px;max-width:calc(100vw - 300px)}
+#tgt .plate{padding:8px 18px;font-size:19px;font-weight:800;text-align:center}
+#tgt b{color:var(--kerb)}
+#tgt .plate.found{background:var(--ok)}#tgt .plate.found b{color:#fff}
+.nav{display:flex;gap:6px;align-items:center;padding:2px 6px!important;font-size:14px!important;font-weight:600!important}
+.nav button{background:transparent;color:#fff;min-height:28px;width:30px;font-size:20px;line-height:1}
+.dots{display:flex;gap:5px}.dots i{width:9px;height:9px;border-radius:50%;background:#ffffff40}.dots i.on{outline:2px solid var(--kerb)}.dots i.f{background:var(--ok)}
+#tr{top:12px;right:12px}
+.btn{background:var(--asph);color:#fff;padding:0 14px;font-weight:700;box-shadow:0 3px 12px #0005}
+.btn.y{background:var(--kerb);color:var(--asph)}.btn.g{background:var(--ok)}.btn.b{background:var(--opp);color:#06213d}.btn.ghost{background:#ffffff14;box-shadow:none}
+#layers{bottom:22px;left:12px;padding:4px}
+#layers button{background:transparent;color:#fff;padding:0 14px;font-weight:700}
+#layers button.on{background:#fff;color:var(--asph)}
+#end{bottom:22px;left:50%;transform:translateX(-50%)}
+#dock{bottom:22px;right:12px;flex-direction:column;gap:4px}
+#peg{width:58px;height:58px;display:grid;place-items:center;background:var(--asph);border:2px solid var(--kerb);touch-action:none;cursor:grab}
+#peg.armed{background:var(--kerb)}
+#dock small{font-size:12px;background:#000a;padding:1px 6px;border-radius:6px}
+#ghost{position:fixed;z-index:3000;pointer-events:none;display:none;transform:translate(-50%,-90%)}
+body.aim #map{cursor:crosshair}
+#toast{position:fixed;z-index:4000;left:50%;top:120px;transform:translateX(-50%);background:var(--opp);color:#06213d;font-weight:800;padding:10px 18px;border-radius:12px;box-shadow:0 8px 30px #0008;display:none;max-width:90vw;text-align:center}
+#toast.on{display:block}
+#count{position:fixed;inset:0;z-index:3500;display:none;place-items:center;background:#0b0e10dd;font-size:min(40vw,220px);font-weight:900;color:var(--kerb)}
+#count.on{display:grid}
+/* street view */
+#sv{position:absolute;inset:0;z-index:1500;display:none;background:#000}
+#sv.open{display:block}
+#sv iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#sv .hint{position:absolute;inset:0;display:grid;place-items:center;color:var(--mut);padding:20px;text-align:center}
+#svbar{position:absolute;z-index:2;left:12px;right:12px;bottom:22px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
+#svbar>*{pointer-events:auto}
+#svbar .btn{min-height:48px;font-size:17px}
+/* modals */
+.veil{position:fixed;inset:0;z-index:2500;background:#0b0e10cc;display:none;place-items:center;padding:16px;backdrop-filter:blur(3px)}
+.veil.open{display:grid}
+.card{width:min(480px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--asph);border-radius:18px;padding:26px;border:3px solid var(--kerb);text-align:center;box-shadow:0 20px 60px #000a}
+.card.wide{width:min(620px,100%)}
+.card h1{font-size:44px;line-height:1.05;margin:4px 0 2px;font-weight:900}
+.card h1 span{color:var(--kerb)}
+.card h2{font-size:26px;line-height:1.1;margin:0 0 8px;font-weight:900}
+.card h3{font-size:17px;margin:18px 0 4px;text-align:left}
+.brand{display:inline-flex;gap:8px;align-items:center;font-weight:900;letter-spacing:.02em;font-size:15px;color:var(--kerb)}
+.brand::before{content:"";width:26px;height:8px;background:repeating-linear-gradient(90deg,var(--kerb) 0 8px,var(--white) 8px 13px);border-radius:2px}
+.mut{color:var(--mut);font-size:14px}
+.card .btn{width:100%;min-height:50px;font-size:18px;margin-top:10px}
+.card details{text-align:left;margin-top:14px;font-size:15px}
+.card summary{cursor:pointer;color:var(--kerb);font-weight:700;text-align:center}
+.card ol{padding-left:20px}
+.field{width:100%;min-height:46px;border-radius:10px;border:2px solid #ffffff33;background:var(--asph2);color:#fff;padding:8px 12px;font-size:16px}
+textarea.field{min-height:70px;resize:vertical;font-size:13px}
+.pair{display:flex;gap:8px;margin-top:10px}.pair .btn{margin-top:0;width:auto;flex:none}.pair .field{flex:1}
+.code{font-size:40px;font-weight:900;letter-spacing:.15em;color:var(--kerb);margin:6px 0}
+.status{min-height:22px;font-size:14px;color:var(--opp);font-weight:700;margin-top:8px}
+.tabs{display:flex;gap:6px;background:var(--asph2);padding:4px;border-radius:12px;margin:14px 0 4px}
+.tabs button{flex:1;background:transparent;color:#fff;font-weight:800}
+.tabs button.on{background:var(--kerb);color:var(--asph)}
+.pane{display:none;text-align:left}.pane.on{display:block}
+.drop{margin-top:12px;border:2px dashed #ffffff55;border-radius:12px;min-height:150px;display:grid;place-items:center;padding:12px;color:var(--mut);cursor:pointer}
+.drop.over{border-color:var(--kerb);color:#fff}
+.drop img{max-width:100%;max-height:220px;border-radius:8px}
+.rows{display:grid;gap:8px;margin:14px 0;text-align:left}
+.row{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;background:var(--asph2);border-radius:10px;padding:8px 10px}
+.row a{color:var(--kerb);font-size:13px}
+.thumb{width:64px;height:44px;object-fit:cover;border-radius:6px;cursor:zoom-in;display:block}
+.vs{display:grid;grid-template-columns:minmax(0,1.3fr) 1fr 1fr;gap:6px;margin:14px 0;text-align:left;align-items:center}
+.vs>div{background:var(--asph2);border-radius:8px;padding:6px 8px;min-height:56px;display:flex;flex-direction:column;justify-content:center;gap:3px;font-size:14px}
+.vs .h{background:none;min-height:0;font-weight:900;font-size:15px}
+.vs .h.me{color:var(--kerb)}.vs .h.them{color:var(--opp)}
+.vs .t{font-weight:700}
+.vs .ok{color:var(--ok);font-weight:800}.vs .no{color:var(--mut)}
+.vs .best{outline:2px solid var(--kerb)}
+.big{font-size:56px;font-weight:900;line-height:1;margin:6px 0}
+.big .me{color:var(--kerb)}.big .them{color:var(--opp)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.stats div{background:var(--asph2);border-radius:10px;padding:8px}.stats b{display:block;font-size:22px}
+#lbImg{max-width:min(92vw,1100px);max-height:86vh;border-radius:12px;box-shadow:0 20px 60px #000}
+.leaflet-control-attribution{font-size:10px}
+@media(max-width:640px){#tgt{max-width:calc(100vw - 24px);top:auto;bottom:92px}#tgt .plate{font-size:16px}#timer{font-size:20px}#end{bottom:22px;left:auto;right:84px;transform:none}#layers button{padding:0 10px}.vs{font-size:13px}.code{font-size:32px}}
+@media(prefers-reduced-motion:no-preference){#tgt .plate.pop{animation:pop .5s}@keyframes pop{40%{transform:scale(1.12)}}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="tl" class="hud">
+  <div id="timer" class="plate">6:00</div>
+  <div id="opp" class="plate"><span id="oppName">Friend</span><span id="oppScore">0/3</span><div class="dots" id="oppDots"></div></div>
+</div>
+<div id="tgt" class="hud">
+  <div class="plate" id="tgtText">Find <b>…</b></div>
+  <div class="plate nav"><button id="prev" aria-label="Previous target">‹</button><span id="rn">1 / 3</span><div class="dots" id="dots"></div><button id="next" aria-label="Next target">›</button></div>
+</div>
+<div id="tr" class="hud"><button class="btn" id="reset">Reset zoom</button></div>
+<div id="layers" class="hud plate"><button id="lMap" class="on">Map</button><button id="lSat">Satellite</button></div>
+<div id="end" class="hud"><button class="btn ghost" id="endBtn" style="background:#1c2126cc">End hunt</button></div>
+<div id="dock" class="hud"><div id="peg" class="plate" role="button" tabindex="0" aria-label="Drag onto a blue road to enter Street View, or click then click the map"></div><small>Drag me</small></div>
+<div id="ghost"></div>
+<div id="toast"></div>
+<div id="count"></div>
+
+<div id="sv">
+  <div class="hint">Loading Street View… If it stays grey there's no imagery here. Go back and pick a blue line.</div>
+  <iframe id="svf" title="Street View" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>
+  <div id="svbar"><button class="btn" id="back">← Back to map</button><button class="btn y" id="submit">Submit find</button></div>
+</div>
+
+<div class="veil" id="vStart"><div class="card">
+  <div class="brand">KERBSIDE</div>
+  <h1>Daily Hunt <span id="sNum">#1</span></h1>
+  <div class="mut" id="sDate"></div>
+  <button class="btn g" id="play">Play</button>
+  <button class="btn b" id="vsBtn">1v1 with a friend</button>
+  <button class="btn ghost" id="practice">Practice (random targets)</button>
+  <details><summary>How to play</summary>
+    <ol>
+      <li>Every hunt has 3 targets, and they could be anywhere on Earth. You have <b>6 minutes</b> for all three, in any order. Use ‹ › to switch.</li>
+      <li>Pan the map, then drag the yellow walker onto a <b>blue line</b>, or click it and then click the map, to drop into Street View.</li>
+      <li>Walk around with the arrows. When the target is clearly in view, hit <b>Submit find</b>, paste or drop a screenshot as proof and confirm.</li>
+      <li>1 point per target. <b>1v1:</b> most finds wins. On a tie, whoever got their last find sooner wins. Check each other's screenshots!</li>
+    </ol>
+    <p class="mut">Shortcuts: ← → switch target · Esc back to map · Enter submit (in Street View)</p>
+  </details>
+  <details id="keyBox"><summary>Street View key</summary>
+    <p class="mut" id="keyWhy">Opened as a file on your computer, Google asks for a free Maps Embed API key before Street View loads. Paste yours here and it's saved in this browser. You don't need one if you play from a website link.</p>
+    <div class="pair"><input class="field" id="keyIn" placeholder="AIza…" autocomplete="off" spellcheck="false"><button class="btn y" id="keySave">Save</button></div>
+    <div class="status" id="keyMsg"></div>
+  </details>
+</div></div>
+
+<div class="veil" id="vVs"><div class="card">
+  <div class="brand">KERBSIDE · 1V1</div>
+  <h2>Play a friend</h2>
+  <input class="field" id="myName" maxlength="16" placeholder="Your name" autocomplete="nickname">
+  <div class="tabs"><button id="tLive" class="on">Live race</button><button id="tChal">Challenge code</button></div>
+  <div class="pane on" id="pLive">
+    <p class="mut">You both hunt the same 3 targets at the same time and see each other's finds live. Each of you needs your own copy of this file.</p>
+    <button class="btn y" id="host">Create a room</button>
+    <div id="hostBox" style="display:none;text-align:center"><div class="mut">Send your friend this room code</div><div class="code" id="roomCode">-----</div><button class="btn ghost" id="copyRoom">Copy code</button></div>
+    <h3>Got a room code?</h3>
+    <div class="pair"><input class="field" id="joinCode" maxlength="5" placeholder="e.g. QX7PM" autocapitalize="characters"><button class="btn b" id="join">Join</button></div>
+    <div class="status" id="liveStatus"></div>
+  </div>
+  <div class="pane" id="pChal">
+    <p class="mut">Play whenever you like. You'll get a code at the end to send your friend. They play the same targets against your "ghost" and send their code back.</p>
+    <button class="btn y" id="newChal">Start a new challenge</button>
+    <h3>Got a code from a friend?</h3>
+    <textarea class="field" id="chalIn" placeholder="Paste their KB1… code here"></textarea>
+    <button class="btn b" id="useChal">Play it / compare</button>
+    <div class="status" id="chalStatus"></div>
+  </div>
+  <button class="btn ghost" id="vsBack">Back</button>
+</div></div>
+
+<div class="veil" id="vSub"><div class="card">
+  <h2>Did you find <span id="subT" style="color:var(--kerb)"></span>?</h2>
+  <div class="mut">Take a screenshot (Win+Shift+S / Cmd+Shift+4), then paste it here with Ctrl/Cmd+V or drop it in. In 1v1 your friend gets to see it.</div>
+  <label class="drop" id="drop"></label>
+  <button class="btn g" id="confirm">Yes, it's clearly in view</button>
+  <button class="btn ghost" id="cancel">Keep looking</button>
+</div></div>
+
+<div class="veil" id="vEnd"><div class="card wide">
+  <div class="brand" id="eBrand">KERBSIDE</div>
+  <h2 id="eTitle">Hunt complete</h2>
+  <div class="big" id="eScore">0 / 3</div>
+  <div class="mut" id="eTime"></div>
+  <div id="eBody"></div>
+  <div id="eCodeBox" style="display:none"><h3>Send this code to <span id="eCodeTo">your friend</span></h3><textarea class="field" id="eCode" readonly></textarea></div>
+  <button class="btn y" id="share">Copy result</button>
+  <button class="btn b" id="rematch" style="display:none">Rematch</button>
+  <button class="btn ghost" id="home">Main menu</button>
+  <div class="mut" id="eNext" style="margin-top:10px"></div>
+</div></div>
+
+<div class="veil" id="vLb"><img id="lbImg" alt="Screenshot proof"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+const POOL=["a fishing boat","a red telephone box","a lighthouse","a camel","a windmill","a double-decker bus","a tuk-tuk","a cow","a horse","a flock of sheep","a tractor","a Ferris wheel","a pyramid","a waterfall","a yellow taxi","a palm tree","a cactus","a church with a spire","a mosque minaret","a Buddhist temple","a red barn","a covered bridge","a suspension bridge","a castle","a ski lift","a golf course","a football stadium","a hot air balloon","a train crossing a road","a tram","a cable car","a gondola","a petrol station","a roundabout with a statue","a drive-through","a school bus","a fire engine","an ice cream van","a food truck","a market stall","a mural","a giant statue of an animal","a dinosaur statue","a totem pole","a carousel","a roller coaster","a water tower","a grain silo","a wind turbine","a solar farm","a satellite dish","a radio mast","a container ship","a sailing boat","a kayak","a jet ski","a seaplane","an aeroplane on the ground","a helicopter","a stack of shipping containers","a crane","a hay bale","a vineyard","a rice paddy","a tea plantation","a field of sunflowers","a snow-covered road","a glacier","a volcano","a sand dune","a desert road","a mountain pass hairpin","a tunnel entrance","a level crossing","a toll booth","a border sign","a bus stop shelter","a post box","a traffic police officer","a person on a horse","a person walking a dog","a cyclist","a motorbike with a passenger","a goat","a donkey","a pig","a llama","an elephant","a kangaroo road sign","a moose road sign","a deer","a duck pond","a swimming pool","a trampoline","a basketball hoop","a tennis court","a skate park","a playground slide","a graveyard","a pagoda","a thatched roof","a stilt house","a houseboat","a log cabin","a striped lighthouse","a hearse","a limousine","a pink car","a classic car","a convertible with the top down","a tank","a fountain","a clock tower","a giant billboard","a car wash","a scarecrow","a snowman","a flag on a mountain","a bridge over a river","a horse and cart","a wedding party","a marching band","a bouncy castle","a beach umbrella","a lifeguard tower","a pier","a ferry"];
+const START=new Date(2026,11,1),LEN=360;
+const $=id=>document.getElementById(id);
+const today=new Date();today.setHours(0,0,0,0);
+const dayNum=Math.round((today-START)/864e5)+1;
+const KEY='kerbside-'+today.getFullYear()+'-'+(today.getMonth()+1)+'-'+today.getDate();
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function pick(seed){const r=rng(seed),p=POOL.slice(),o=[];while(o.length<3)o.push(p.splice(Math.floor(r()*p.length),1)[0]);return o}
+const rseed=()=>Math.floor(Math.random()*2**31);
+let S=null,cur=0,tick=null,proof=null,lastPos=null;
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+let toastT;function toast(m){$('toast').textContent=m;$('toast').classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>$('toast').classList.remove('on'),3200)}
+const show=id=>{document.querySelectorAll('.veil').forEach(v=>v.classList.toggle('open',v.id===id))};
+
+/* map */
+const map=L.map('map',{zoomControl:false,worldCopyJump:true,minZoom:2}).setView([25,0],2);
+L.control.zoom({position:'bottomright'}).addTo(map);
+const base=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:'© OpenStreetMap © CARTO'}).addTo(map);
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri'});
+const cov=L.tileLayer('https://mts{s}.googleapis.com/vt?hl=en-US&lyrs=svv|cb_client:apiv3&style=40,18&x={x}&y={y}&z={z}',{subdomains:'0123',maxZoom:21,opacity:.35,attribution:'Street View coverage © Google'}).addTo(map);
+function setLayer(s){(s?base:sat).remove();(s?sat:base).addTo(map);cov.bringToFront();$('lSat').classList.toggle('on',s);$('lMap').classList.toggle('on',!s)}
+$('lMap').onclick=()=>setLayer(false);$('lSat').onclick=()=>setLayer(true);
+$('reset').onclick=()=>map.setView([25,0],2);
+
+/* walker (original) */
+const WALK='<svg width="34" height="44" viewBox="0 0 34 44"><ellipse cx="17" cy="41" rx="9" ry="2.5" fill="#0005"/><circle cx="17" cy="8" r="6" fill="#ffc928" stroke="#1c2126" stroke-width="2"/><path d="M9 18q8-5 16 0l-2 12h-3l-1 9h-4l-1-9h-3z" fill="#ffc928" stroke="#1c2126" stroke-width="2" stroke-linejoin="round"/><circle cx="19.5" cy="7" r="1.3" fill="#1c2126"/></svg>';
+$('peg').innerHTML=WALK;$('ghost').innerHTML=WALK;
+
+/* street view */
+const live=()=>S&&!S.done&&S.started;
+function openSV(ll){
+  lastPos=ll;const h=Math.floor(Math.random()*360);
+  const k=(load('kerbside-key')||'').trim(),p=ll.lat.toFixed(6)+','+ll.lng.toFixed(6);
+  $('svf').src=k?`https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(k)}&location=${p}&heading=${h}&pitch=0&fov=90&radius=100`
+    :`https://www.google.com/maps?layer=c&cbll=${p}&cbp=12,${h},0,0,0&output=svembed`;
+  $('sv').classList.add('open');disarm();
+}
+function closeSV(){$('sv').classList.remove('open');$('svf').src='about:blank'}
+$('back').onclick=closeSV;
+function arm(){document.body.classList.add('aim');$('peg').classList.add('armed');cov.setOpacity(.85)}
+function disarm(){document.body.classList.remove('aim');$('peg').classList.remove('armed');cov.setOpacity(.35)}
+map.on('click',e=>{if(document.body.classList.contains('aim')&&live())openSV(e.latlng)});
+let drag=null;
+$('peg').addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,moved:false};$('peg').setPointerCapture(e.pointerId)});
+$('peg').addEventListener('pointermove',e=>{if(!drag)return;if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6){drag.moved=true;$('ghost').style.display='block';cov.setOpacity(.85)}
+  if(drag.moved){$('ghost').style.left=e.clientX+'px';$('ghost').style.top=e.clientY+'px'}});
+$('peg').addEventListener('pointerup',e=>{if(!drag)return;const d=drag;drag=null;$('ghost').style.display='none';
+  if(!d.moved){document.body.classList.contains('aim')?disarm():arm();return}
+  cov.setOpacity(.35);const r=$('dock').getBoundingClientRect();
+  if(e.clientX>=r.left&&e.clientY>=r.top)return;
+  if(live())openSV(map.containerPointToLatLng(L.point(e.clientX,e.clientY)))});
+$('peg').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();arm()}});
+
+/* game core
+   S = {mode:'daily'|'practice'|'live'|'chal', seed, targets, start, rounds[3], done, used, opp:{name,rounds,done,used,ghost}|null} */
+function blank(){return[{},{},{}]}
+function elapsed(){return Math.min(LEN,Math.floor((Date.now()-S.start)/1000))}
+function left(){return LEN-elapsed()}
+function persist(){if(S.mode==='daily')save(KEY,S)}
+function oppCount(){if(!S.opp)return 0;return S.opp.rounds.filter(r=>r.found&&(!S.opp.ghost||S.done||r.at<=elapsed())).length}
+function render(){
+  const r=S.rounds[cur],t=S.targets[cur];
+  $('tgtText').innerHTML=r.found?'Found <b>'+esc(t)+'</b> ✓':'Find <b>'+esc(t)+'</b>';
+  $('tgtText').classList.toggle('found',!!r.found);
+  $('rn').textContent=(cur+1)+' / 3';
+  $('dots').innerHTML=S.rounds.map((x,i)=>`<i class="${x.found?'f':''} ${i===cur?'on':''}"></i>`).join('');
+  $('submit').disabled=!!r.found;$('submit').textContent=r.found?'Already found':'Submit find';
+  renderOpp();
+}
+let lastOpp=0;
+function renderOpp(){
+  const on=!!S.opp;$('opp').classList.toggle('on',on);if(!on)return;
+  const n=oppCount();
+  $('oppName').textContent=S.opp.name+(S.opp.ghost?' (ghost)':'');
+  $('oppScore').textContent=n+'/3';
+  $('oppDots').innerHTML=S.opp.rounds.map(r=>`<i class="${r.found&&(!S.opp.ghost||S.done||r.at<=elapsed())?'f':''}"></i>`).join('');
+  if(S.opp.ghost&&n>lastOpp&&!S.done)toast(S.opp.name+"'s ghost found one! ("+n+"/3)");
+  lastOpp=n;
+}
+function go(d){cur=(cur+d+3)%3;render()}
+$('prev').onclick=()=>go(-1);$('next').onclick=()=>go(1);
+function begin(o){
+  S=o;cur=S.rounds.findIndex(r=>!r.found);if(cur<0)cur=0;lastOpp=0;
+  show(null);closeSV();
+  if(S.done){showEnd();return}
+  S.started=true;persist();
+  clearInterval(tick);
+  const step=()=>{const s=left();$('timer').textContent=fmt(s);$('timer').classList.toggle('low',s<=60);if(S.opp&&S.opp.ghost)renderOpp();if(s<=0)finish()};
+  step();tick=setInterval(step,500);render();
+}
+function fresh(mode,seed,opp){return{mode,seed,targets:pick(seed),start:Date.now(),rounds:blank(),done:false,used:0,opp:opp||null}}
+$('play').onclick=()=>begin(load(KEY)||fresh('daily',dayNum*7919));
+$('practice').onclick=()=>begin(fresh('practice',rseed()));
+$('home').onclick=()=>{if(S&&S.mode==='live'&&conn&&!S.done)return;openMenu()};
+function openMenu(){closeSV();clearInterval(tick);updatePlay();show('vStart')}
+
+/* submit */
+function setProof(f){if(!f||!f.type.startsWith('image/'))return;const img=new Image();img.onload=()=>{const c=document.createElement('canvas'),k=Math.min(1,560/img.width);c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);proof=c.toDataURL('image/jpeg',.7);$('drop').innerHTML=`<img alt="Your screenshot" src="${proof}">`;URL.revokeObjectURL(img.src)};img.src=URL.createObjectURL(f)}
+function resetDrop(){proof=null;$('drop').innerHTML='<span>Paste, drop or click to choose a screenshot</span><input type="file" accept="image/*" id="file" hidden>';$('file').onchange=e=>setProof(e.target.files[0])}
+$('submit').onclick=()=>{if(!live()||S.rounds[cur].found)return;$('subT').textContent=S.targets[cur];resetDrop();show('vSub')};
+$('cancel').onclick=()=>show(null);
+const dz=$('drop');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('over')});
+dz.addEventListener('dragleave',()=>dz.classList.remove('over'));
+dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('over');setProof(e.dataTransfer.files[0])});
+document.addEventListener('paste',e=>{if(!$('vSub').classList.contains('open'))return;for(const it of e.clipboardData.items)if(it.type.startsWith('image/')){setProof(it.getAsFile());break}});
+$('confirm').onclick=()=>{
+  if(!live())return show(null);
+  const i=cur;S.rounds[i]={found:true,at:elapsed(),lat:lastPos?.lat,lng:lastPos?.lng,proof};
+  show(null);closeSV();persist();
+  if(S.mode==='live')send({t:'find',seed:S.seed,i,at:S.rounds[i].at,proof});
+  const p=$('tgtText');p.classList.remove('pop');void p.offsetWidth;p.classList.add('pop');
+  if(S.rounds.every(r=>r.found))setTimeout(finish,600);else{cur=S.rounds.findIndex(r=>!r.found);render()}
+};
+$('endBtn').onclick=()=>{if(live())finish()};
+
+/* scoring */
+const cnt=rs=>rs.filter(r=>r.found).length;
+const lastAt=rs=>Math.max(0,...rs.filter(r=>r.found).map(r=>r.at));
+function verdict(a,b){const ca=cnt(a),cb=cnt(b);if(ca!==cb)return ca>cb?1:-1;if(!ca)return 0;const ta=lastAt(a),tb=lastAt(b);return ta===tb?0:ta<tb?1:-1}
+
+/* finish */
+function finish(){
+  if(!S||S.done)return;
+  clearInterval(tick);closeSV();
+  S.done=true;S.used=elapsed();persist();
+  if(S.mode==='daily'){const h=load('kerbside-stats')||{};h[dayNum]=cnt(S.rounds);save('kerbside-stats',h)}
+  if(S.mode==='live')send({t:'done',seed:S.seed,used:S.used});
+  if(S.mode==='chal')save('kerbside-chal-'+S.seed,{rounds:S.rounds.map(r=>({found:!!r.found,at:r.at})),used:S.used});
+  showEnd();
+}
+function cell(r,who){
+  if(!r||!r.found)return`<div><span class="no">✗ not found</span></div>`;
+  return`<div><span class="ok">✓ ${fmt(r.at)}</span>${r.proof?`<img class="thumb" alt="${who}'s proof" src="${r.proof}">`:''}</div>`;
+}
+function showEnd(){
+  const me=S.rounds,sc=cnt(me),labels={daily:'DAILY #'+dayNum,practice:'PRACTICE',live:'LIVE 1V1',chal:'CHALLENGE'};
+  $('eBrand').textContent='KERBSIDE · '+labels[S.mode];
+  $('rematch').style.display=S.mode==='live'&&conn?'':'none';
+  $('share').textContent=S.mode==='chal'?'Copy code':'Copy result';
+  $('eCodeBox').style.display='none';$('eNext').textContent='';
+  if(S.opp){
+    const o=S.opp,waiting=S.mode==='live'&&!o.done,v=verdict(me,o.rounds);
+    $('eTitle').textContent=waiting?'Waiting for '+o.name+'…':v>0?'You win!':v<0?o.name+' wins':'It\'s a draw';
+    $('eScore').innerHTML=`<span class="me">${sc}</span> – <span class="them">${cnt(o.rounds)}</span>`;
+    $('eTime').textContent=waiting?o.name+' is still hunting. This updates live.':(cnt(me)&&cnt(o.rounds)&&cnt(me)===cnt(o.rounds)?'Tie-break: last find at '+fmt(lastAt(me))+' vs '+fmt(lastAt(o.rounds)):'');
+    $('eBody').innerHTML=`<div class="vs"><div class="h">Target</div><div class="h me">You</div><div class="h them">${esc(o.name)}</div>`+
+      S.targets.map((t,i)=>{const a=me[i],b=o.rounds[i],w=a?.found&&(!b?.found||a.at<b.at)?0:b?.found&&(!a?.found||b.at<a.at)?1:-1;
+        return`<div class="t">${esc(t)}</div>`+cell(a,'Your').replace('<div>',w===0?'<div class="best">':'<div>')+cell(b,esc(o.name)).replace('<div>',w===1?'<div class="best">':'<div>')}).join('')+'</div>'+
+      `<p class="mut">Highlighted = got it first. Click a screenshot to check their find.</p>`;
+  }else{
+    $('eTitle').textContent=sc===3?'Perfect hunt!':sc?'Nice seeking':'The streets won this time';
+    $('eScore').textContent=sc+' / 3';
+    $('eTime').textContent=(sc===3?'All found in ':'Time used: ')+fmt(S.used);
+    let body='<div class="rows">'+me.map((r,i)=>`<div class="row"><span>${r.found?'✅':'❌'}</span><div><b>${esc(S.targets[i])}</b><br>${r.found?`<span class="mut">found at ${fmt(r.at)}</span>`+(r.lat!=null?` · <a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${r.lat.toFixed(5)},${r.lng.toFixed(5)}" target="_blank" rel="noopener">where you dropped in</a>`:''):'<span class="mut">not found</span>'}</div>${r.proof?`<img class="thumb" alt="Proof" src="${r.proof}">`:'<span></span>'}</div>`).join('')+'</div>';
+    if(S.mode==='daily'){
+      const h=load('kerbside-stats')||{},days=Object.keys(h).map(Number),n=days.length,avg=n?(days.reduce((a,d)=>a+h[d],0)/n).toFixed(1):'–';
+      let st=0;for(let d=dayNum;h[d]!=null;d--)st++;
+      body+=`<div class="stats"><div><b>${n}</b><span class="mut">played</span></div><div><b>${avg}</b><span class="mut">avg score</span></div><div><b>${st}</b><span class="mut">day streak</span></div></div>`;
+      const mid=new Date(today);mid.setDate(mid.getDate()+1);$('eNext').textContent='New hunt in '+Math.ceil((mid-Date.now())/36e5)+' h';
+    }
+    $('eBody').innerHTML=body;
+  }
+  if(S.mode==='chal'){$('eCodeBox').style.display='';$('eCodeTo').textContent=S.opp?S.opp.name:'your friend';$('eCode').value=makeCode()}
+  show('vEnd');
+}
+$('eBody').addEventListener('click',e=>{if(e.target.classList.contains('thumb')){$('lbImg').src=e.target.src;show('vLb')}});
+$('vLb').onclick=()=>show('vEnd');
+$('share').onclick=async()=>{
+  let t;
+  if(S.mode==='chal')t=$('eCode').value;
+  else{const head=S.opp?'Kerbside 1v1 — me '+cnt(S.rounds)+' vs '+S.opp.name+' '+cnt(S.opp.rounds):(S.mode==='daily'?'Kerbside Daily #'+dayNum:'Kerbside practice')+' — '+cnt(S.rounds)+'/3 in '+fmt(S.used);
+    t=head+'\n'+S.rounds.map((r,i)=>(r.found?'🟩 ':'⬛ ')+S.targets[i]).join('\n')}
+  try{await navigator.clipboard.writeText(t);$('share').textContent='Copied!'}catch(e){$('share').textContent='Copy failed, select the text manually'}
+  setTimeout(()=>$('share').textContent=S.mode==='chal'?'Copy code':'Copy result',1800);
+};
+
+/* 1v1 menu */
+const nameOf=()=>($('myName').value.trim()||'Player').slice(0,16);
+$('myName').value=load('kerbside-name')||'';
+$('myName').onchange=()=>save('kerbside-name',$('myName').value.trim());
+$('vsBtn').onclick=()=>show('vVs');
+$('vsBack').onclick=()=>{hangup();show('vStart')};
+function tab(l){$('tLive').classList.toggle('on',l);$('tChal').classList.toggle('on',!l);$('pLive').classList.toggle('on',l);$('pChal').classList.toggle('on',!l)}
+$('tLive').onclick=()=>tab(true);$('tChal').onclick=()=>tab(false);
+
+/* challenge codes */
+function b64e(o){return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function b64d(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(decodeURIComponent(escape(atob(s))))}
+function makeCode(){return'KB1.'+b64e({s:S.seed,n:nameOf(),r:S.rounds.map(r=>r.found?r.at:-1),u:S.used})}
+function readCode(t){const m=t.trim().match(/KB1\.([A-Za-z0-9_-]+)/);if(!m)throw 0;const o=b64d(m[1]);if(typeof o.s!=='number'||!Array.isArray(o.r))throw 0;return o}
+$('newChal').onclick=()=>begin(fresh('chal',rseed()));
+$('useChal').onclick=()=>{
+  let c;try{c=readCode($('chalIn').value)}catch(e){$('chalStatus').textContent='That doesn\'t look like a Kerbside code.';return}
+  const opp={name:String(c.n||'Friend').slice(0,16),rounds:c.r.slice(0,3).map(a=>a>=0?{found:true,at:+a}:{}),done:true,used:+c.u||0,ghost:true};
+  const mine=load('kerbside-chal-'+c.s);
+  if(mine){S={mode:'chal',seed:c.s,targets:pick(c.s),rounds:mine.rounds,used:mine.used,done:true,started:true,opp:{...opp,ghost:false}};showEnd();return}
+  begin(fresh('chal',c.s,opp));
+};
+
+/* live race (PeerJS, peer-to-peer) */
+let peer=null,conn=null,isHost=false,oppName='Friend';
+const st=m=>$('liveStatus').textContent=m;
+function send(m){try{conn&&conn.open&&conn.send(m)}catch(e){}}
+function hangup(){try{conn&&conn.close()}catch(e){}try{peer&&peer.destroy()}catch(e){}conn=null;peer=null;$('hostBox').style.display='none';$('host').disabled=false;$('join').disabled=false}
+function needPeer(){if(window.Peer)return true;st('Couldn\'t load the live connection library. Check your internet, or use a Challenge code instead.');return false}
+const mkCode=()=>Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
+$('host').onclick=()=>{
+  if(!needPeer())return;hangup();const code=mkCode();isHost=true;$('host').disabled=true;st('Opening room…');
+  peer=new Peer('kerbside-v1-'+code);
+  peer.on('open',()=>{$('roomCode').textContent=code;$('hostBox').style.display='';st('Waiting for your friend to join…')});
+  peer.on('connection',c=>{if(conn&&conn.open){c.close();return}wire(c)});
+  peer.on('error',e=>{st(e.type==='unavailable-id'?'Code clash, press Create again.':'Connection problem ('+e.type+'). Try again, or use a Challenge code.');$('host').disabled=false});
+};
+$('copyRoom').onclick=async()=>{try{await navigator.clipboard.writeText($('roomCode').textContent);$('copyRoom').textContent='Copied!'}catch(e){}setTimeout(()=>$('copyRoom').textContent='Copy code',1500)};
+$('join').onclick=()=>{
+  const code=$('joinCode').value.trim().toUpperCase();if(code.length!==5){st('Room codes are 5 characters.');return}
+  if(!needPeer())return;hangup();isHost=false;$('join').disabled=true;st('Connecting…');
+  peer=new Peer();
+  peer.on('open',()=>wire(peer.connect('kerbside-v1-'+code,{reliable:true})));
+  peer.on('error',e=>{st(e.type==='peer-unavailable'?'No room with that code. Check it with your friend.':'Connection problem ('+e.type+'). Try again, or use a Challenge code.');$('join').disabled=false});
+};
+$('joinCode').addEventListener('keydown',e=>{if(e.key==='Enter')$('join').click()});
+function wire(c){
+  conn=c;
+  c.on('open',()=>{st('Connected!');send({t:'hi',name:nameOf()})});
+  c.on('data',onMsg);
+  c.on('close',()=>{conn=null;toast(oppName+' disconnected');$('rematch').style.display='none';st('Disconnected.')});
+}
+function startLive(seed){
+  closeSV();show(null);$('count').classList.add('on');let n=3;$('count').textContent=n;
+  const iv=setInterval(()=>{n--;if(n>0){$('count').textContent=n}else{clearInterval(iv);$('count').classList.remove('on');
+    begin(fresh('live',seed,{name:oppName,rounds:blank(),done:false,used:0}))}},800);
+}
+function onMsg(m){
+  if(!m||typeof m!=='object')return;
+  if(m.t==='hi'){oppName=String(m.name||'Friend').slice(0,16);st('Connected to '+oppName+'!');if(isHost){const seed=rseed();send({t:'go',seed});startLive(seed)}}
+  else if(m.t==='go'&&typeof m.seed==='number')startLive(m.seed);
+  else if(!S||S.mode!=='live'||m.seed!==S.seed)return;
+  else if(m.t==='find'&&m.i>=0&&m.i<3){
+    S.opp.rounds[m.i]={found:true,at:+m.at||0,proof:typeof m.proof==='string'&&m.proof.startsWith('data:image/')?m.proof:null};
+    if(!S.done){renderOpp();toast(oppName+' found '+S.targets[m.i]+'!')}
+    if(cnt(S.opp.rounds)===3&&!S.done){toast(oppName+' found all 3!');setTimeout(finish,900)}
+    else if(S.done)showEnd();
+  }
+  else if(m.t==='done'){S.opp.done=true;S.opp.used=+m.used||0;if(S.done)showEnd();else toast(oppName+' ended their hunt with '+cnt(S.opp.rounds)+'/3, keep going!')}
+}
+$('rematch').onclick=()=>{if(!conn)return;const seed=rseed();send({t:'go',seed});startLive(seed)};
+
+/* keys */
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('vLb').classList.contains('open'))return show('vEnd');
+  if(!live()||document.querySelector('.veil.open')||e.target.tagName==='INPUT')return;
+  if(e.key==='Escape'){closeSV();disarm()}
+  else if(e.key==='ArrowLeft'&&!$('sv').classList.contains('open'))go(-1);
+  else if(e.key==='ArrowRight'&&!$('sv').classList.contains('open'))go(1);
+  else if(e.key==='Enter'&&$('sv').classList.contains('open'))$('submit').click();
+});
+
+/* start screen */
+$('sNum').textContent='#'+dayNum;
+$('sDate').textContent=today.toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'});
+function updatePlay(){const p=load(KEY);$('play').textContent=p&&p.done?'See today\'s result':p?'Resume ('+fmt(Math.max(0,LEN-Math.floor((Date.now()-p.start)/1000)))+' left)':'Play daily hunt'}
+$('keyIn').value=load('kerbside-key')||'';
+$('keySave').onclick=()=>{const v=$('keyIn').value.trim();save('kerbside-key',v);$('keyMsg').textContent=v?'Saved. Street View will use your key.':'Key removed.'};
+if(location.protocol==='file:'&&!load('kerbside-key'))$('keyBox').open=true;
+updatePlay();show('vStart');
+}
+</script>
+</body>
+</html>
