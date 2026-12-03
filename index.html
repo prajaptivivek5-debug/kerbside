@@ -229,7 +229,7 @@ const show=id=>{document.querySelectorAll('.veil').forEach(v=>v.classList.toggle
 /* map */
 const map=L.map('map',{zoomControl:false,worldCopyJump:true,minZoom:2}).setView([25,0],2);
 L.control.zoom({position:'bottomright'}).addTo(map);
-const base=L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:'© OpenStreetMap © CARTO'}).addTo(map);
+const base=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(map);
 const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri'});
 const cov=L.tileLayer('https://mts{s}.googleapis.com/vt?hl=en-US&lyrs=svv|cb_client:apiv3&style=40,18&x={x}&y={y}&z={z}',{subdomains:'0123',maxZoom:21,opacity:.35,attribution:'Street View coverage © Google'}).addTo(map);
 function setLayer(s){(s?base:sat).remove();(s?sat:base).addTo(map);cov.bringToFront();$('lSat').classList.toggle('on',s);$('lMap').classList.toggle('on',!s)}
